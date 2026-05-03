@@ -84,12 +84,44 @@ public:
 	}
 
 	///
+	/// @brief 设置初始值
+	/// @param val 初始值
+	///
+	void setInitValue(int32_t val)
+	{
+		initValue = val;
+		hasInitValue = true;
+		inBSSSection = false;
+	}
+
+	///
+	/// @brief 是否有初始值
+	/// @return true 有初始值
+	///
+	[[nodiscard]] bool hasInit() const
+	{
+		return hasInitValue;
+	}
+
+	///
+	/// @brief 获取初始值
+	/// @return int32_t 初始值
+	///
+	[[nodiscard]] int32_t getInitValue() const
+	{
+		return initValue;
+	}
+
+	///
 	/// @brief Declare指令IR显示
 	/// @param str
 	///
 	void toDeclareString(std::string & str)
 	{
 		str = "declare " + getType()->toString() + " " + getIRName();
+		if (hasInitValue) {
+			str += " = " + std::to_string(initValue);
+		}
 	}
 
 private:
@@ -102,4 +134,14 @@ private:
 	/// @brief 默认全局变量在BSS段，没有初始化，或者即使初始化过，但都值都为0
 	///
 	bool inBSSSection = true;
+
+	///
+	/// @brief 是否有初始值
+	///
+	bool hasInitValue = false;
+
+	///
+	/// @brief 初始值
+	///
+	int32_t initValue = 0;
 };

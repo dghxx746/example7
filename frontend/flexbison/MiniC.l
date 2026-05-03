@@ -88,6 +88,12 @@
     return T_INT;
 }
 
+"void"      {
+    yylval.type.type = BasicType::TYPE_VOID;
+    yylval.type.lineno = yylineno;
+    return T_VOID;
+}
+
 "return"    { return T_RETURN; }
 "if"        { return T_IF; }
 "else"      { return T_ELSE; }

@@ -183,7 +183,15 @@ bool IRGenerator::ir_function_define(ast_node * node)
 	ast_node * param_node = node->sons[2];
 	ast_node * block_node = node->sons[3];
 
-	Function * newFunc = module->newFunction(name_node->name, type_node->type);
+	// Build formal params list from AST
+	std::vector<FormalParam *> params;
+	if (param_node) {
+		for (auto & p : param_node->sons) {
+			params.push_back(new FormalParam(p->type, p->name));
+		}
+	}
+
+	Function * newFunc = module->newFunction(name_node->name, type_node->type, params);
 	if (!newFunc) {
 		return false;
 	}
@@ -201,13 +209,21 @@ bool IRGenerator::ir_function_define(ast_node * node)
 	if (!result) {
 		return false;
 	}
-	node->blockInsts.addInst(param_node->blockInsts);
+	if (param_node) {
+		node->blockInsts.addInst(param_node->blockInsts);
+	}
 
 	LocalVariable * retValue = nullptr;
 	if (!type_node->type->isVoidType()) {
 		retValue = static_cast<LocalVariable *>(module->newVarValue(type_node->type));
 	}
 	newFunc->setReturnValue(retValue);
+
+	// Initialize main return value to 0
+	if (name_node->name == "main" && retValue) {
+		node->blockInsts.addInst(
+			new MoveInstruction(newFunc, retValue, module->newConstInt(0)));
+	}
 
 	// 重置标签计数器（每个函数独立编号）
 	nextLabelId = 0;
@@ -232,8 +248,29 @@ bool IRGenerator::ir_function_define(ast_node * node)
 }
 
 /// @brief 形式参数AST节点翻译成线性中间IR
+/// 对于每个形参：创建局部变量，生成 move local = param 指令
 bool IRGenerator::ir_function_formal_params(ast_node * node)
 {
+	if (!node) {
+		return true;
+	}
+
+	Function * currentFunc = module->getCurrentFunction();
+	std::vector<FormalParam *> & funcParams = currentFunc->getParams();
+
+	for (size_t i = 0; i < node->sons.size(); i++) {
+		ast_node * paramNode = node->sons[i];
+		std::string paramName = paramNode->name;
+		Type * paramType = paramNode->type;
+
+		// Create local variable for parameter
+		Value * localVar = module->newVarValue(paramType, paramName);
+
+		// Generate move: localVar = formalParam
+		node->blockInsts.addInst(
+			new MoveInstruction(currentFunc, localVar, funcParams[i]));
+	}
+
 	return true;
 }
 
@@ -317,8 +354,19 @@ void IRGenerator::emitCondBranch(ast_node * node)
 	if (node->trueExitLabel && node->falseExitLabel) {
 		LabelInstruction * trueLbl = static_cast<LabelInstruction *>(node->trueExitLabel);
 		LabelInstruction * falseLbl = static_cast<LabelInstruction *>(node->falseExitLabel);
+
+		Value * condVal = node->val;
+		// 如果条件不是i1类型（如常量1），需要先比较产生i1
+		if (condVal && !condVal->getType()->isInt1Byte()) {
+			CmpInstruction * cmpInst = new CmpInstruction(
+				module->getCurrentFunction(), IRInstOperator::IRINST_OP_CMP_NE,
+				condVal, module->newConstInt(0));
+			node->blockInsts.addInst(cmpInst);
+			condVal = cmpInst;
+		}
+
 		node->blockInsts.addInst(new BrCondInstruction(
-			module->getCurrentFunction(), node->val, trueLbl, falseLbl));
+			module->getCurrentFunction(), condVal, trueLbl, falseLbl));
 	}
 }
 
@@ -384,6 +432,7 @@ bool IRGenerator::ir_declare_statment(ast_node * node)
 		if (!ir_variable_declare(child)) {
 			return false;
 		}
+		node->blockInsts.addInst(child->blockInsts);
 	}
 	return true;
 }
@@ -391,7 +440,43 @@ bool IRGenerator::ir_declare_statment(ast_node * node)
 /// @brief 变量声明节点翻译成线性中间IR
 bool IRGenerator::ir_variable_declare(ast_node * node)
 {
-	node->val = module->newVarValue(node->sons[0]->type, node->sons[1]->name);
+	Type * varType = node->sons[0]->type;
+	ast_node * varDef = node->sons[1];
+
+	if (varDef->node_type == ast_operator_type::AST_OP_ASSIGN) {
+		// 带初始化: int x = expr
+		std::string varName = varDef->sons[0]->name;
+
+		// 翻译初始化表达式
+		ast_node * initNode = ir_visit_ast_node(varDef->sons[1]);
+		if (!initNode) return false;
+
+		if (!module->getCurrentFunction()) {
+			// 全局变量初始化：只支持常量表达式
+			ConstInt * constVal = dynamic_cast<ConstInt *>(initNode->val);
+			if (constVal) {
+				Value * var = module->newVarValue(varType, varName);
+				node->val = var;
+				GlobalVariable * gv = dynamic_cast<GlobalVariable *>(var);
+				if (gv) {
+					gv->setInitValue(constVal->getVal());
+				}
+			} else {
+				minic_log(LOG_ERROR, "全局变量初始化只支持常量表达式");
+				return false;
+			}
+		} else {
+			Value * var = module->newVarValue(varType, varName);
+			node->val = var;
+			node->blockInsts.addInst(initNode->blockInsts);
+			node->blockInsts.addInst(
+				new MoveInstruction(module->getCurrentFunction(), var, initNode->val));
+		}
+	} else {
+		// 无初始化: int x
+		node->val = module->newVarValue(varType, varDef->name);
+	}
+
 	return true;
 }
 

@@ -32,6 +32,7 @@ ast_node * get_ast_root()
 %token <var_id> T_ID
 %token <type> T_INT
 %token T_RETURN
+%token <type> T_VOID
 %token T_SEMICOLON T_L_PAREN T_R_PAREN T_L_BRACE T_R_BRACE
 %token T_COMMA
 %token T_ASSIGN T_SUB T_ADD T_MUL T_DIV T_MOD
@@ -54,7 +55,7 @@ ast_node * get_ast_root()
 %left T_MUL T_DIV T_MOD
 %right UNARY_MINUS T_LNOT
 
-%type <node> CompileUnit FuncDef Block BlockItemList BlockItem Statement Expr LVal
+%type <node> CompileUnit FuncDef Block BlockItemList BlockItem Statement Expr LVal FormalParamList
 %type <node> VarDecl VarDeclExpr VarDef
 %type <node> LorExp LandExp EqExp RelExp AddExp MulExp UnaryExp PrimaryExp RealParamList
 %type <type> BasicType
@@ -82,6 +83,13 @@ FuncDef : BasicType T_ID T_L_PAREN T_R_PAREN Block  {
 			var_id_attr funcId = $2;
 			ast_node * blockNode = $5;
 			ast_node * formalParamsNode = nullptr;
+			$$ = ast_node::create_func_def(funcReturnType, funcId, blockNode, formalParamsNode);
+		}
+	| BasicType T_ID T_L_PAREN FormalParamList T_R_PAREN Block {
+			type_attr funcReturnType = $1;
+			var_id_attr funcId = $2;
+			ast_node * formalParamsNode = $4;
+			ast_node * blockNode = $6;
 			$$ = ast_node::create_func_def(funcReturnType, funcId, blockNode, formalParamsNode);
 		}
 	;
@@ -122,8 +130,9 @@ VarDeclExpr: BasicType VarDef {
 			$$ = ast_node::create_var_decl_stmt_node(decl_node);
 		}
 	| VarDeclExpr T_COMMA VarDef {
-			ast_node * type_node = ast_node::New($1->type);
+			ast_node * type_node = ast_node::New($1->sons[0]->sons[0]->type);
 			ast_node * decl_node = ast_node::New(ast_operator_type::AST_OP_VAR_DECL, type_node, $3);
+			decl_node->type = type_node->type;
 			$$ = $1->insert_son_node(decl_node);
 		}
 	;
@@ -132,9 +141,17 @@ VarDef : T_ID {
 			$$ = ast_node::New(var_id_attr{$1.id, $1.lineno});
 			free($1.id);
 		}
+	| T_ID T_ASSIGN Expr {
+			ast_node * idNode = ast_node::New(var_id_attr{$1.id, $1.lineno});
+			free($1.id);
+			$$ = ast_node::New(ast_operator_type::AST_OP_ASSIGN, idNode, $3);
+		}
 	;
 
 BasicType: T_INT {
+			$$ = $1;
+		}
+	| T_VOID {
 			$$ = $1;
 		}
 	;
@@ -323,6 +340,22 @@ RealParamList : Expr {
 		}
 	| RealParamList T_COMMA Expr {
 			$$ = $1->insert_son_node($3);
+		}
+	;
+
+FormalParamList : BasicType T_ID {
+			ast_node * paramNode = new ast_node(ast_operator_type::AST_OP_FUNC_FORMAL_PARAM);
+			paramNode->type = ast_node::typeAttr2Type($1);
+			paramNode->name = std::string($2.id);
+			free($2.id);
+			$$ = ast_node::New(ast_operator_type::AST_OP_FUNC_FORMAL_PARAMS, paramNode);
+		}
+	| FormalParamList T_COMMA BasicType T_ID {
+			ast_node * paramNode = new ast_node(ast_operator_type::AST_OP_FUNC_FORMAL_PARAM);
+			paramNode->type = ast_node::typeAttr2Type($3);
+			paramNode->name = std::string($4.id);
+			free($4.id);
+			$$ = $1->insert_son_node(paramNode);
 		}
 	;
 

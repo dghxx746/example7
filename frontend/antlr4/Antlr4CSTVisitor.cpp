@@ -229,7 +229,7 @@ std::any MiniCCSTVisitor::visitAddExp(MiniCParser::AddExpContext * ctx)
 		return visitUnaryExp(ctx->unaryExp()[0]);
 	}
 
-	ast_node *left, *right;
+	ast_node *left = nullptr, *right = nullptr;
 
 	// 存在addOp运算符，自
 	auto opsCtxVec = ctx->addOp();
