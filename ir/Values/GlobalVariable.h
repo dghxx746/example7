@@ -18,6 +18,7 @@
 
 #include "GlobalValue.h"
 #include "IRConstant.h"
+#include "ArrayType.h"
 
 ///
 /// @brief 全局变量，寻址时通过符号名或变量名来寻址
@@ -118,7 +119,12 @@ public:
 	///
 	void toDeclareString(std::string & str)
 	{
-		str = "declare " + getType()->toString() + " " + getIRName();
+		if (getType()->isArrayType()) {
+			Instanceof(arrTy, const ArrayType *, getType());
+			str = "declare " + arrTy->getBaseType()->toString() + " " + getIRName() + arrTy->getDimsString();
+		} else {
+			str = "declare " + getType()->toString() + " " + getIRName();
+		}
 		if (hasInitValue) {
 			str += " = " + std::to_string(initValue);
 		}

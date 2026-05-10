@@ -82,6 +82,15 @@ enum class IRInstOperator : std::int8_t {
 	/// @brief 条件分支，操作数0=条件值，操作数1=true标签，操作数2=false标签
 	IRINST_OP_BR_COND,
 
+	/// @brief 数组下标地址计算，结果=基址+偏移*元素大小
+	IRINST_OP_ARRAY_INDEX,
+
+	/// @brief 从数组地址加载值
+	IRINST_OP_LOAD,
+
+	/// @brief 存储值到数组地址
+	IRINST_OP_STORE,
+
 	/// @brief 最大指令码，也是无效指令
 	IRINST_OP_MAX
 };

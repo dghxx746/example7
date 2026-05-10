@@ -6,6 +6,7 @@
 #include "BisonParser.h"
 #include "AST.h"
 #include "IntegerType.h"
+#include "ArrayType.h"
 
 void yyerror(char * msg);
 
@@ -34,6 +35,7 @@ ast_node * get_ast_root()
 %token T_RETURN
 %token <type> T_VOID
 %token T_SEMICOLON T_L_PAREN T_R_PAREN T_L_BRACE T_R_BRACE
+%token T_L_BRACKET T_R_BRACKET
 %token T_COMMA
 %token T_ASSIGN T_SUB T_ADD T_MUL T_DIV T_MOD
 
@@ -58,6 +60,7 @@ ast_node * get_ast_root()
 %type <node> CompileUnit FuncDef Block BlockItemList BlockItem Statement Expr LVal FormalParamList
 %type <node> VarDecl VarDeclExpr VarDef
 %type <node> LorExp LandExp EqExp RelExp AddExp MulExp UnaryExp PrimaryExp RealParamList
+%type <node> DimList SubscriptList ParamDimList
 %type <type> BasicType
 
 %%
@@ -145,6 +148,24 @@ VarDef : T_ID {
 			ast_node * idNode = ast_node::New(var_id_attr{$1.id, $1.lineno});
 			free($1.id);
 			$$ = ast_node::New(ast_operator_type::AST_OP_ASSIGN, idNode, $3);
+		}
+	| T_ID DimList {
+			ast_node * idNode = ast_node::New(var_id_attr{$1.id, $1.lineno});
+			free($1.id);
+			$$ = ast_node::New(ast_operator_type::AST_OP_ARRAY_DIMS, idNode);
+			for (auto dim : $2->sons) {
+				$$->insert_son_node(dim);
+			}
+			$2->sons.clear();
+			ast_node::Delete($2);
+		}
+	;
+
+DimList : T_L_BRACKET Expr T_R_BRACKET {
+			$$ = ast_node::New(ast_operator_type::AST_OP_ARRAY_DIMS, $2);
+		}
+	| DimList T_L_BRACKET Expr T_R_BRACKET {
+			$$ = $1->insert_son_node($3);
 		}
 	;
 
@@ -350,6 +371,24 @@ FormalParamList : BasicType T_ID {
 			free($2.id);
 			$$ = ast_node::New(ast_operator_type::AST_OP_FUNC_FORMAL_PARAMS, paramNode);
 		}
+	| BasicType T_ID ParamDimList {
+			ast_node * paramNode = new ast_node(ast_operator_type::AST_OP_FUNC_FORMAL_PARAM);
+			Type * baseType = ast_node::typeAttr2Type($1);
+			Type * arrType = baseType;
+			for (int i = (int)$3->sons.size() - 1; i >= 0; i--) {
+				int32_t dim = 0;
+				ast_node * dimNode = $3->sons[i];
+				if (dimNode->node_type == ast_operator_type::AST_OP_LEAF_LITERAL_UINT) {
+					dim = (int32_t)dimNode->integer_val;
+				}
+				arrType = (Type*)ArrayType::get(arrType, dim);
+			}
+			paramNode->type = arrType;
+			paramNode->name = std::string($2.id);
+			free($2.id);
+			$$ = ast_node::New(ast_operator_type::AST_OP_FUNC_FORMAL_PARAMS, paramNode);
+			ast_node::Delete($3);
+		}
 	| FormalParamList T_COMMA BasicType T_ID {
 			ast_node * paramNode = new ast_node(ast_operator_type::AST_OP_FUNC_FORMAL_PARAM);
 			paramNode->type = ast_node::typeAttr2Type($3);
@@ -357,11 +396,54 @@ FormalParamList : BasicType T_ID {
 			free($4.id);
 			$$ = $1->insert_son_node(paramNode);
 		}
+	| FormalParamList T_COMMA BasicType T_ID ParamDimList {
+			ast_node * paramNode = new ast_node(ast_operator_type::AST_OP_FUNC_FORMAL_PARAM);
+			Type * baseType = ast_node::typeAttr2Type($3);
+			Type * arrType = baseType;
+			for (int i = (int)$5->sons.size() - 1; i >= 0; i--) {
+				int32_t dim = 0;
+				ast_node * dimNode = $5->sons[i];
+				if (dimNode->node_type == ast_operator_type::AST_OP_LEAF_LITERAL_UINT) {
+					dim = (int32_t)dimNode->integer_val;
+				}
+				arrType = (Type*)ArrayType::get(arrType, dim);
+			}
+			paramNode->type = arrType;
+			paramNode->name = std::string($4.id);
+			free($4.id);
+			$$ = $1->insert_son_node(paramNode);
+			ast_node::Delete($5);
+		}
 	;
 
 LVal : T_ID {
 			$$ = ast_node::New($1);
 			free($1.id);
+		}
+	| T_ID SubscriptList {
+			ast_node * nameNode = ast_node::New(var_id_attr{$1.id, $1.lineno});
+			free($1.id);
+			$$ = ast_node::New(ast_operator_type::AST_OP_ARRAY_ACCESS, nameNode, $2);
+		}
+	;
+
+SubscriptList : T_L_BRACKET Expr T_R_BRACKET {
+			$$ = ast_node::New(ast_operator_type::AST_OP_ARRAY_DIMS, $2);
+		}
+	| SubscriptList T_L_BRACKET Expr T_R_BRACKET {
+			$$ = $1->insert_son_node($3);
+		}
+	;
+
+ParamDimList : T_L_BRACKET T_R_BRACKET {
+			ast_node * zeroNode = new ast_node(digit_int_attr{0, 0});
+			$$ = ast_node::New(ast_operator_type::AST_OP_ARRAY_DIMS, zeroNode);
+		}
+	| T_L_BRACKET Expr T_R_BRACKET {
+			$$ = ast_node::New(ast_operator_type::AST_OP_ARRAY_DIMS, $2);
+		}
+	| ParamDimList T_L_BRACKET Expr T_R_BRACKET {
+			$$ = $1->insert_son_node($3);
 		}
 	;
 

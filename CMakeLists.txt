@@ -180,12 +180,19 @@ set(IR_SRCS
 	ir/Instructions/LabelInstruction.h
 	ir/Instructions/MoveInstruction.cpp
 	ir/Instructions/MoveInstruction.h
+	ir/Instructions/ArrayIndexInstruction.h
+	ir/Instructions/ArrayIndexInstruction.cpp
+	ir/Instructions/LoadInstruction.h
+	ir/Instructions/LoadInstruction.cpp
+	ir/Instructions/StoreInstruction.h
+	ir/Instructions/StoreInstruction.cpp
 	ir/Types/VoidType.h
 	ir/Types/VoidType.cpp
 	ir/Types/LabelType.h
 	ir/Types/LabelType.cpp
 	ir/Types/IntegerType.h
 	ir/Types/IntegerType.cpp
+	ir/Types/ArrayType.h
 	ir/Values/ConstInt.h
 	ir/Values/FormalParam.h
 	ir/Values/GlobalVariable.h

@@ -36,6 +36,11 @@
 #include "BrCondInstruction.h"
 #include "MoveInstruction.h"
 #include "GotoInstruction.h"
+#include "ArrayType.h"
+#include "ArrayIndexInstruction.h"
+#include "LoadInstruction.h"
+#include "StoreInstruction.h"
+#include "PointerType.h"
 
 /// @brief 构造函数
 /// @param _root AST的根
@@ -96,6 +101,10 @@ IRGenerator::IRGenerator(ast_node * _root, Module * _module) : root(_root), modu
 	ast2ir_handlers[ast_operator_type::AST_OP_WHILE] = &IRGenerator::ir_while;
 	ast2ir_handlers[ast_operator_type::AST_OP_BREAK] = &IRGenerator::ir_break;
 	ast2ir_handlers[ast_operator_type::AST_OP_CONTINUE] = &IRGenerator::ir_continue;
+
+	/* 数组 */
+	ast2ir_handlers[ast_operator_type::AST_OP_ARRAY_DIMS] = &IRGenerator::ir_array_dims;
+	ast2ir_handlers[ast_operator_type::AST_OP_ARRAY_ACCESS] = &IRGenerator::ir_array_access;
 }
 
 /// @brief 遍历抽象语法树产生线性IR，保存到IRCode中
@@ -411,16 +420,42 @@ bool IRGenerator::ir_sub(ast_node * node)
 /// @brief 赋值AST节点翻译成线性中间IR
 bool IRGenerator::ir_assign(ast_node * node)
 {
-	ast_node * left = ir_visit_ast_node(node->sons[0]);
-	ast_node * right = ir_visit_ast_node(node->sons[1]);
-	if (!left || !right) return false;
+	ast_node * leftNode = node->sons[0];
+	ast_node * rightNode = node->sons[1];
 
-	MoveInstruction * movInst = new MoveInstruction(module->getCurrentFunction(), left->val, right->val);
+	// 检查左侧是否是数组下标访问（写入场景）
+	if (leftNode->node_type == ast_operator_type::AST_OP_ARRAY_ACCESS) {
+		// 数组写入: a[subscripts] = expr
+		Function * currentFunc = module->getCurrentFunction();
 
-	node->blockInsts.addInst(right->blockInsts);
-	node->blockInsts.addInst(left->blockInsts);
-	node->blockInsts.addInst(movInst);
-	node->val = movInst;
+		// 翻译右侧表达式（先求值，可能有副作用如函数调用）
+		ast_node * right = ir_visit_ast_node(rightNode);
+		if (!right) return false;
+
+		// 计算数组元素地址（在RHS求值之后，因为下标可能受RHS副作用影响）
+		InterCode addrCode;
+		Value * addr = computeArrayAddr(leftNode, addrCode);
+		if (!addr) return false;
+
+		node->blockInsts.addInst(right->blockInsts);
+		node->blockInsts.addInst(addrCode);
+
+		// 存储: *addr = value
+		node->blockInsts.addInst(
+			new StoreInstruction(currentFunc, addr, right->val));
+		node->val = right->val;
+	} else {
+		ast_node * left = ir_visit_ast_node(leftNode);
+		ast_node * right = ir_visit_ast_node(rightNode);
+		if (!left || !right) return false;
+
+		MoveInstruction * movInst = new MoveInstruction(module->getCurrentFunction(), left->val, right->val);
+
+		node->blockInsts.addInst(right->blockInsts);
+		node->blockInsts.addInst(left->blockInsts);
+		node->blockInsts.addInst(movInst);
+		node->val = movInst;
+	}
 
 	return true;
 }
@@ -472,6 +507,26 @@ bool IRGenerator::ir_variable_declare(ast_node * node)
 			node->blockInsts.addInst(
 				new MoveInstruction(module->getCurrentFunction(), var, initNode->val));
 		}
+	} else if (varDef->node_type == ast_operator_type::AST_OP_ARRAY_DIMS) {
+		// 数组声明: int a[dim1][dim2]...
+		// sons[0] = name node, sons[1..n] = dimension expressions
+		std::string varName = varDef->sons[0]->name;
+
+		// 从内到外构建数组类型
+		Type * elemType = IntegerType::getTypeInt();
+		for (int i = (int)varDef->sons.size() - 1; i >= 1; i--) {
+			ast_node * dimNode = varDef->sons[i];
+			int32_t dim = 0;
+			if (dimNode->node_type == ast_operator_type::AST_OP_LEAF_LITERAL_UINT) {
+				dim = (int32_t)dimNode->integer_val;
+			} else {
+				minic_log(LOG_ERROR, "数组维度必须是常量整数");
+				return false;
+			}
+			elemType = (Type*)ArrayType::get(elemType, dim);
+		}
+
+		node->val = module->newVarValue(elemType, varName);
 	} else {
 		// 无初始化: int x
 		node->val = module->newVarValue(varType, varDef->name);
@@ -1085,4 +1140,151 @@ bool IRGenerator::ir_leaf_node_float(ast_node * node)
 {
 	// 浮点数暂不支持
 	return true;
+}
+
+/// @brief 数组维度列表节点（作为独立节点出现在AST中，如VarDef的子节点）
+bool IRGenerator::ir_array_dims(ast_node * node)
+{
+	// 通常由ir_variable_declare直接处理，这里只遍历子节点
+	for (auto son: node->sons) {
+		ast_node * temp = ir_visit_ast_node(son);
+		if (!temp) return false;
+		node->blockInsts.addInst(temp->blockInsts);
+	}
+	node->val = node->sons[0]->val;
+	return true;
+}
+
+/// @brief 数组下标访问（读取场景）a[i][j]
+/// 降维计算线性偏移，生成load指令
+bool IRGenerator::ir_array_access(ast_node * node)
+{
+	Function * currentFunc = module->getCurrentFunction();
+
+	// 计算数组元素地址
+	Value * addr = computeArrayAddr(node, node->blockInsts);
+	if (!addr) return false;
+
+	// 确定元素类型
+	ast_node * nameNode = node->sons[0];
+	Value * arrayVar = module->findVarValue(nameNode->name);
+	Type * arrType = arrayVar->getType();
+	const Type * elemType = arrType;
+	ast_node * subscriptsNode = node->sons[1];
+	for (size_t k = 0; k < subscriptsNode->sons.size(); k++) {
+		if (elemType->isArrayType()) {
+			Instanceof(arrTy, const ArrayType *, elemType);
+			elemType = arrTy->getElementType();
+		} else if (elemType->isPointerType()) {
+			Instanceof(ptrTy, const PointerType *, elemType);
+			elemType = ptrTy->getPointeeType();
+		}
+	}
+
+	// 加载值
+	LoadInstruction * loadInst = new LoadInstruction(
+		currentFunc, addr, const_cast<Type *>(elemType));
+	node->blockInsts.addInst(loadInst);
+	node->val = loadInst;
+
+	emitCondBranch(node);
+	return true;
+}
+
+/// @brief 计算数组元素地址（不含load）
+Value * IRGenerator::computeArrayAddr(ast_node * accessNode, InterCode & blockInsts)
+{
+	Function * currentFunc = module->getCurrentFunction();
+
+	// sons[0] = name (var_id leaf), sons[1] = AST_OP_ARRAY_DIMS with subscript exprs
+	ast_node * nameNode = accessNode->sons[0];
+	ast_node * subscriptsNode = accessNode->sons[1];
+
+	// 查找数组变量
+	Value * arrayVar = module->findVarValue(nameNode->name);
+	if (!arrayVar) {
+		minic_log(LOG_ERROR, "数组变量(%s)未定义", nameNode->name.c_str());
+		return nullptr;
+	}
+
+	// 获取数组类型信息
+	Type * arrType = arrayVar->getType();
+
+	// 翻译每个下标表达式
+	std::vector<Value *> indices;
+	for (auto sub: subscriptsNode->sons) {
+		ast_node * idx = ir_visit_ast_node(sub);
+		if (!idx) return nullptr;
+		blockInsts.addInst(idx->blockInsts);
+		indices.push_back(idx->val);
+	}
+
+	// 对于形参数组（指针类型），第一个维度不参与降维，直接用下标
+	// 对于局部/全局数组，全部维度参与降维
+	bool isPointerParam = arrType->isPointerType();
+
+	Value * linearIndex = indices[0];
+	const Type * curType = isPointerParam ? nullptr : arrType;
+
+	// 如果是指针类型形参数组，跳过第一维（指针语义）
+	if (isPointerParam) {
+		Instanceof(ptrTy, const PointerType *, arrType);
+		curType = ptrTy->getPointeeType();
+	}
+
+	for (size_t k = 1; k < indices.size(); k++) {
+		if (!curType || !curType->isArrayType()) break;
+		Instanceof(arrTy, const ArrayType *, curType);
+		int32_t innerCount = 1;
+		const Type * innerElem = arrTy->getElementType();
+		if (innerElem->isArrayType()) {
+			Instanceof(innerArr, const ArrayType *, innerElem);
+			innerCount = innerArr->getTotalElementCount();
+		}
+		if (innerCount > 1) {
+			BinaryInstruction * mulInst = new BinaryInstruction(
+				currentFunc, IRInstOperator::IRINST_OP_MUL_I,
+				linearIndex, module->newConstInt(innerCount), IntegerType::getTypeInt());
+			blockInsts.addInst(mulInst);
+			linearIndex = mulInst;
+		}
+		BinaryInstruction * addInst = new BinaryInstruction(
+			currentFunc, IRInstOperator::IRINST_OP_ADD_I,
+			linearIndex, indices[k], IntegerType::getTypeInt());
+		blockInsts.addInst(addInst);
+		linearIndex = addInst;
+		curType = innerElem;
+	}
+
+	// 确定最终元素类型
+	const Type * elemType = arrType;
+	for (size_t k = 0; k < indices.size(); k++) {
+		if (elemType->isArrayType()) {
+			Instanceof(arrTy, const ArrayType *, elemType);
+			elemType = arrTy->getElementType();
+		} else if (elemType->isPointerType()) {
+			Instanceof(ptrTy, const PointerType *, elemType);
+			elemType = ptrTy->getPointeeType();
+		}
+	}
+
+	// 计算字节偏移 = 线性下标 * 元素大小
+	int32_t elemSize = elemType->getSize();
+	Value * byteOffset = linearIndex;
+	if (elemSize > 1) {
+		BinaryInstruction * mulInst = new BinaryInstruction(
+			currentFunc, IRInstOperator::IRINST_OP_MUL_I,
+			linearIndex, module->newConstInt(elemSize), IntegerType::getTypeInt());
+		blockInsts.addInst(mulInst);
+		byteOffset = mulInst;
+	}
+
+	// 数组下标地址计算: addr = base + byteOffset (result type is pointer)
+	const Type * ptrType = PointerType::get(IntegerType::getTypeInt());
+	BinaryInstruction * addrInst = new BinaryInstruction(
+		currentFunc, IRInstOperator::IRINST_OP_ADD_I,
+		arrayVar, byteOffset, const_cast<Type *>(ptrType));
+	blockInsts.addInst(addrInst);
+
+	return addrInst;
 }

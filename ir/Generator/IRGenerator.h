@@ -82,6 +82,13 @@ protected:
 	bool ir_break(ast_node * node);
 	bool ir_continue(ast_node * node);
 
+	/* 数组 */
+	bool ir_array_dims(ast_node * node);
+	bool ir_array_access(ast_node * node);
+
+	/// @brief 计算数组元素地址（不含load），返回地址Value，指令加入blockInsts
+	Value * computeArrayAddr(ast_node * accessNode, InterCode & blockInsts);
+
 	/// @brief 根据AST的节点运算符查找对应的翻译函数并执行翻译动作
 	/// @param node AST节点
 	/// @return 成功返回node节点，否则返回nullptr

@@ -144,6 +144,12 @@ enum class ast_operator_type : int {
 	/// @brief continue 语句
 	AST_OP_CONTINUE,
 
+	/// @brief 数组下标访问 a[i][j]
+	AST_OP_ARRAY_ACCESS,
+
+	/// @brief 数组维度列表 int a[4][2]
+	AST_OP_ARRAY_DIMS,
+
 	/// @brief 最大标识符，表示非法运算符
 	AST_OP_MAX,
 };

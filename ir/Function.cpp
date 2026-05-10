@@ -19,6 +19,7 @@
 
 #include "IRConstant.h"
 #include "Function.h"
+#include "ArrayType.h"
 
 /// @brief 指定函数名字、函数类型的构造函数
 /// @param _name 函数名称
@@ -91,7 +92,13 @@ void Function::toString(std::string & str)
 			str += ", ";
 		}
 
-		std::string param_str = param->getType()->toString() + param->getIRName();
+		std::string param_str;
+			if (param->getType()->isArrayType()) {
+				Instanceof(arrTy, const ArrayType *, param->getType());
+				param_str = arrTy->getBaseType()->toString() + " " + param->getIRName() + arrTy->getDimsString();
+			} else {
+				param_str = param->getType()->toString() + " " + param->getIRName();
+			}
 
 		str += param_str;
 	}
@@ -102,7 +109,12 @@ void Function::toString(std::string & str)
 	for (auto & var: this->varsVector) {
 
 		// 局部变量和临时变量需要输出declare语句
-		str += "\tdeclare " + var->getType()->toString() + " " + var->getIRName();
+		if (var->getType()->isArrayType()) {
+			Instanceof(arrTy, const ArrayType *, var->getType());
+			str += "	declare " + arrTy->getBaseType()->toString() + " " + var->getIRName() + arrTy->getDimsString();
+		} else {
+			str += "	declare " + var->getType()->toString() + " " + var->getIRName();
+		}
 
 		std::string realName = var->getName();
 		if (!realName.empty()) {
@@ -119,7 +131,12 @@ void Function::toString(std::string & str)
 		if (inst->hasResultValue()) {
 
 			// 局部变量和临时变量需要输出declare语句
-			str += "\tdeclare " + inst->getType()->toString() + " " + inst->getIRName() + "\n";
+			if (inst->getType()->isArrayType()) {
+				Instanceof(arrTy, const ArrayType *, inst->getType());
+				str += "\tdeclare " + arrTy->getBaseType()->toString() + " " + inst->getIRName() + arrTy->getDimsString() + "\n";
+			} else {
+				str += "\tdeclare " + inst->getType()->toString() + " " + inst->getIRName() + "\n";
+			}
 		}
 	}
 
